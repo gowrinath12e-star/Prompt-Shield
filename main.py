@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from security.firewall import scan_prompt
 from security.context import UserContext
-from security.Risk_engine import calculate_risk
+from security.risk_engine import calculate_risk
 from security.output_scanner import scan_output
 from services.llm_gateway import call_llm
 from database.database import init_db, save_log, get_logs
