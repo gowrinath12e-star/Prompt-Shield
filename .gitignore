@@ -1,6 +1,30 @@
+# Environment & Secrets
 .env
+.env.*
+!.env.example
+
+# Virtual Environments
 .venv/
+venv/
+env/
+
+# Python Bytecode & Caches
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# SQLite Databases & WAL Temporary Files
 firewall_logs.db
 *.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# IDE & OS Files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

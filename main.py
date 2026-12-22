@@ -1,89 +1,100 @@
+from contextlib import asynccontextmanager
+from typing import Dict, Optional
+from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
-from fastapi import FastAPI
-from pydantic import BaseModel
-
-from security.firewall import scan_prompt
 from security.context import UserContext
-from security.risk_engine import calculate_risk
-from security.output_scanner import scan_output
-from services.llm_gateway import call_llm
-from database.database import init_db, save_log, get_logs
+from services.llm_gateway import process_prompt
+from database.database import init_db, get_logs
 
-app = FastAPI(title="PromptShield API")
+# In-memory cache keyed by user_id:session_id:role (auto-hydrates from SQLite on miss)
+USER_CONTEXTS: Dict[str, UserContext] = {}
 
-# Store user contexts temporarily in memory
-user_contexts = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="PromptShield Context-Aware LLM Firewall API",
+    version="2.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class PromptRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(..., min_length=1, description="Any free-form user prompt")
     user_id: str = "student_01"
+    session_id: str = "default_session"
     role: str = "student"
+    rag_context: Optional[str] = None
 
 
-@app.on_event("startup")
-def startup():
-    init_db()
+def _get_or_create_context(req: PromptRequest) -> UserContext:
+    ctx_key = f"{req.user_id}:{req.session_id}:{req.role}"
+    if ctx_key not in USER_CONTEXTS:
+        USER_CONTEXTS[ctx_key] = UserContext(
+            user_id=req.user_id,
+            session_id=req.session_id,
+            role=req.role,
+        )
+    return USER_CONTEXTS[ctx_key]
 
 
 @app.get("/")
 def home():
     return {
-        "message": "PromptShield API is running!"
+        "status": "online",
+        "service": "PromptShield Context-Aware LLM Firewall",
+        "version": "2.0.0",
+        "tiers": ["ALLOW", "WARN", "HIGH_RISK", "BLOCK"],
     }
 
 
 @app.post("/scan")
 def scan(request: PromptRequest):
+    user_ctx = _get_or_create_context(request)
 
-    # 1. Get or create user context
-    if request.user_id not in user_contexts:
-        user_contexts[request.user_id] = UserContext(
-            user_id=request.user_id,
-            role=request.role
-        )
-
-    user = user_contexts[request.user_id]
-
-    # 2. Calculate risk
-    result = calculate_risk(request.prompt, user)
-
-    # 3. Generate simulated LLM response
-    raw_output = call_llm(
-        request.prompt,
-        result["decision"],
-        result["intent"]
+    # Runs full 5-stage pipeline: Input Risk -> Policy Enforcement -> LLM -> Output DLP -> SQLite Log
+    result = process_prompt(
+        prompt=request.prompt,
+        user_context=user_ctx,
+        rag_context=request.rag_context,
+        persist_log=True,
     )
-
-    # 4. Scan and redact output
-    output_result = scan_output(raw_output)
-
-    # 5. Save security log
-    save_log(
-        user.user_id,
-        request.prompt,
-        result,
-        output_result["was_redacted"]
-    )
-
-    # 6. Update user history
-    user.add_message(request.prompt, result["score"])
 
     return {
         "prompt": request.prompt,
-        "risk_score": result["score"],
-        "decision": result["decision"],
+        "session_id": request.session_id,
+        "risk_score": result["risk_score"],
+        "risk_rate": result["risk_rate"],
+        "prompt_type": result["prompt_type"],   # normal | general | high_risk | blocked
+        "decision": result["decision"],         # ALLOW | WARN | HIGH_RISK | BLOCK
         "intent": result["intent"],
-        "threats": result["hits"],
         "reasons": result["reasons"],
-        "response": output_result["redacted"],
-        "redaction_detected": output_result["was_redacted"],
-        "redacted_items": output_result["found"],
-        "context": user.get_context_summary()
+        "response": result["response"],
+        "was_redacted": result["was_redacted"],
+        "dlp_findings": result["dlp_findings"],
+        "trust_score": result["trust_score"],
+        "latency_ms": result["latency_ms"],
+        "context": user_ctx.get_context_summary(),
     }
 
 
 @app.get("/logs")
-def logs():
-    data = get_logs()
-    return data.to_dict(orient="records")
+def logs(
+    limit: int = Query(default=100, ge=1, le=500),
+    decision: Optional[str] = Query(default=None, description="Filter by ALLOW, WARN, HIGH_RISK, or BLOCK"),
+):
+    return get_logs(limit=limit, decision_filter=decision)

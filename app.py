@@ -1,1209 +1,559 @@
-
-import streamlit as st
-import requests
-import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
+import os
+import uuid
+import json
 import html
 from datetime import datetime
+import requests
+import pandas as pd
+import streamlit as st
+import plotly.express as px
+import plotly.graph_objects as go
+from dotenv import load_dotenv
+
+from security.context import UserContext
+from database.database import get_logs as get_local_logs
+
+load_dotenv()
 
 # =====================================================
-# 1. PAGE CONFIGURATION
+# 1. PAGE CONFIG & THEME TOKENS
 # =====================================================
-
 st.set_page_config(
-    page_title="PromptShield | Cyber Command Center",
+    page_title="PromptShield | AI Security Platform",
     page_icon="🛡️",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-API_URL = "https://prompt-shield-k0ni.onrender.com"
-SCAN_URL = f"{API_URL}/scan"
-LOGS_URL = f"{API_URL}/logs"
+API_URL = os.getenv("PROMPTSHIELD_API_URL", "http://127.0.0.1:8000").rstrip("/")
+CYAN, BLUE, PURPLE, GREEN, ORANGE, RED = "#16C8FF", "#2B8CFF", "#8B5CF6", "#00E096", "#FFAA2B", "#FF4769"
+
+if "session_id" not in st.session_state:
+    st.session_state["session_id"] = f"sess_{uuid.uuid4().hex[:8]}"
+if "local_contexts" not in st.session_state:
+    st.session_state["local_contexts"] = {}
 
 # =====================================================
-# 2. COLOR SYSTEM
+# 2. CUSTOM CYBER GLASSMORPHISM CSS
 # =====================================================
-
-BG = "#070D1B"
-PANEL = "#101B30"
-PANEL_2 = "#142440"
-BORDER = "#263F65"
-TEXT = "#F1F6FF"
-MUTED = "#91A5C4"
-
-CYAN = "#16C8FF"
-BLUE = "#168BFF"
-PURPLE = "#815CFF"
-GREEN = "#00D9A0"
-ORANGE = "#FFAD32"
-RED = "#FF426E"
-
-# =====================================================
-# 3. PREMIUM CSS DESIGN
-# =====================================================
-
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
-
-html, body, [class*="css"] {
-    font-family: 'Inter', sans-serif;
-}
+@import url('https://googleapis.com');
+html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 
 .stApp {
     background:
-        radial-gradient(ellipse at 85% 0%, #142b50 0%, transparent 38%),
-        radial-gradient(ellipse at 10% 100%, #17133e 0%, transparent 35%),
-        #070D1B;
+        radial-gradient(circle at 85% 5%, rgba(28, 78, 156, 0.35) 0%, transparent 42%),
+        radial-gradient(circle at 12% 95%, rgba(88, 38, 158, 0.28) 0%, transparent 40%),
+        #070C1A;
     color: #F1F6FF;
 }
-
-.block-container {
-    max-width: 1700px;
-    padding: 1.5rem 2rem 3rem 2rem;
-}
-
-h1, h2, h3, h4 {
-    color: #F1F6FF !important;
-    font-weight: 800 !important;
-    letter-spacing: -0.7px;
-}
-
-p, label, span {
-    color: #C4D2E8;
-}
+.block-container { max-width: 1650px; padding: 1.2rem 1.8rem 2rem; }
+h1, h2, h3 { color: #F1F6FF !important; font-weight: 800 !important; letter-spacing: -0.5px; }
+p, label, span { color: #C4D2E8; }
 
 /* SIDEBAR */
-
 [data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0A1225, #0B1024);
-    border-right: 1px solid #25395E;
+    background: linear-gradient(180deg, #091022 0%, #0B1228 100%);
+    border-right: 1px solid #1E3256;
 }
-
-[data-testid="stSidebar"] > div {
-    padding-top: 1rem;
-}
-
-[data-testid="stSidebar"] * {
-    color: #EAF2FF;
-}
-
-/* NAVIGATION BUTTONS */
-
-[data-testid="stSidebar"] div[role="radiogroup"] {
-    gap: 9px;
-}
-
+[data-testid="stSidebar"] div[role="radiogroup"] { gap: 8px; }
 [data-testid="stSidebar"] div[role="radiogroup"] label {
-    background: #111E35;
-    border: 1px solid #263F65;
-    border-radius: 12px;
-    padding: 13px 14px;
-    min-height: 48px;
-    font-size: 14px;
-    font-weight: 650;
-    transition: all 0.2s ease;
+    background: rgba(18, 30, 56, 0.65); border: 1px solid #223860;
+    border-radius: 11px; padding: 11px 14px; font-weight: 600; transition: 0.2s ease;
 }
-
 [data-testid="stSidebar"] div[role="radiogroup"] label:hover {
-    background: #1A3154;
-    border-color: #16C8FF;
-    transform: translateX(3px);
+    background: #182C52; border-color: #2B8CFF; transform: translateX(3px);
 }
 
-/* HEADER */
+/* KPI METRIC CARDS */
+.kpi-card {
+    background: linear-gradient(145deg, rgba(20, 35, 66, 0.92), rgba(13, 22, 43, 0.96));
+    border: 1px solid #263F6B; border-radius: 16px; padding: 18px 20px;
+    box-shadow: 0 10px 28px rgba(2, 8, 23, 0.6); transition: 0.2s ease;
+}
+.kpi-card:hover { transform: translateY(-3px); border-color: #3B82F6; }
+.kpi-top { display: flex; align-items: center; gap: 14px; }
+.kpi-icon-box {
+    width: 48px; height: 48px; border-radius: 12px; display: flex;
+    align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+}
+.kpi-title { font-size: 13px; color: #A9BDD9; font-weight: 600; }
+.kpi-num { font-size: 30px; font-weight: 800; color: #FFFFFF; line-height: 1.15; margin-top: 2px; }
+.kpi-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+.kpi-delta { font-size: 12px; font-weight: 700; }
 
-.hero {
-    background: linear-gradient(115deg, #102443, #17264A, #151A3C);
-    border: 1px solid #24518B;
-    border-radius: 19px;
-    padding: 27px 30px;
-    margin-bottom: 23px;
-    box-shadow: 0 12px 40px #02081780;
-    position: relative;
-    overflow: hidden;
+/* DASHBOARD PANELS */
+.dash-panel {
+    background: linear-gradient(155deg, rgba(18, 31, 58, 0.9), rgba(12, 21, 41, 0.95));
+    border: 1px solid #243C66; border-radius: 16px; padding: 18px 20px;
+    margin-bottom: 16px; box-shadow: 0 10px 30px rgba(2, 8, 23, 0.55);
+}
+.panel-header {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 16px; font-weight: 700; color: #F1F6FF; margin-bottom: 10px;
+}
+.live-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
+    border-radius: 20px; font-size: 12px; font-weight: 700;
+    background: rgba(0, 224, 150, 0.14); color: #00E096; border: 1px solid rgba(0, 224, 150, 0.4);
 }
 
-.hero:after {
-    content: "";
-    position: absolute;
-    width: 260px;
-    height: 260px;
-    border: 1px solid #16C8FF30;
-    border-radius: 50%;
-    right: -70px;
-    top: -120px;
-    box-shadow: 0 0 45px #168BFF30;
+/* RECENT SECURITY ACTIVITY TABLE */
+.sec-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.sec-table th {
+    text-align: left; font-size: 12px; color: #8FA6C9; font-weight: 600;
+    padding: 9px 10px; border-bottom: 1px solid #223860;
 }
-
-.hero h1 {
-    font-size: 32px;
-    margin: 0;
+.sec-table td {
+    font-size: 12.5px; color: #E2ECFC; padding: 10px 10px;
+    border-bottom: 1px solid rgba(34, 56, 96, 0.55);
 }
+.sec-table tr:hover td { background: rgba(34, 59, 102, 0.35); }
+.pill-allow { background: rgba(0, 224, 150, 0.16); color: #00E096; border: 1px solid #00E09655; padding: 3px 10px; border-radius: 6px; font-weight: 700; font-size: 11px; }
+.pill-warn { background: rgba(255, 170, 43, 0.16); color: #FFAA2B; border: 1px solid #FFAA2B55; padding: 3px 10px; border-radius: 6px; font-weight: 700; font-size: 11px; }
+.pill-high { background: rgba(139, 92, 246, 0.18); color: #A78BFA; border: 1px solid #8B5CF655; padding: 3px 10px; border-radius: 6px; font-weight: 700; font-size: 11px; }
+.pill-block { background: rgba(255, 71, 105, 0.16); color: #FF4769; border: 1px solid #FF476955; padding: 3px 10px; border-radius: 6px; font-weight: 700; font-size: 11px; }
 
-.hero p {
-    color: #A9C8EE;
-    margin: 7px 0 0;
-    font-size: 14px;
+/* INPUTS & BUTTONS */
+.stTextArea textarea, .stTextInput input {
+    background: #0F1B33 !important; color: #FFF !important;
+    border: 1px solid #2A4470 !important; border-radius: 10px !important;
 }
-
-/* METRIC CARDS */
-
-.metric-card {
-    background: linear-gradient(145deg, #162847, #101A30);
-    border: 1px solid #29466F;
-    border-radius: 17px;
-    padding: 19px;
-    min-height: 155px;
-    box-shadow: 0 8px 28px #02081765;
-    transition: all 0.2s ease;
-}
-
-.metric-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 12px 30px #02081790;
-}
-
-.metric-label {
-    font-size: 12px;
-    color: #A5B8D5;
-    font-weight: 700;
-    letter-spacing: 1px;
-}
-
-.metric-value {
-    font-size: 35px;
-    font-weight: 900;
-    color: white;
-    margin-top: 12px;
-    letter-spacing: -1px;
-}
-
-.metric-icon {
-    float: right;
-    font-size: 25px;
-}
-
-.metric-sub {
-    font-size: 12px;
-    color: #91A5C4;
-    margin-top: 5px;
-}
-
-/* PANELS */
-
-.panel {
-    background: linear-gradient(145deg, #13213B, #0E192D);
-    border: 1px solid #2A4168;
-    border-radius: 17px;
-    padding: 19px;
-    margin-bottom: 16px;
-    box-shadow: 0 8px 24px #02081750;
-}
-
-.panel-title {
-    font-size: 17px;
-    font-weight: 750;
-    color: #F1F6FF;
-    margin-bottom: 13px;
-}
-
-.section-heading {
-    font-size: 21px;
-    font-weight: 850;
-    color: #F1F6FF;
-    margin: 25px 0 15px;
-    letter-spacing: -0.5px;
-}
-
-/* STATUS BADGES */
-
-.status-pill {
-    display: inline-block;
-    padding: 7px 14px;
-    border-radius: 30px;
-    font-size: 12px;
-    font-weight: 750;
-    background: #063D35;
-    color: #4FFFC2;
-    border: 1px solid #087E65;
-}
-
-/* INPUTS */
-
-.stTextArea textarea,
-.stTextInput input {
-    background: #101C32 !important;
-    color: white !important;
-    border: 1px solid #304B73 !important;
-    border-radius: 11px !important;
-    font-size: 14px !important;
-}
-
-.stTextArea textarea:focus,
-.stTextInput input:focus {
-    border-color: #16C8FF !important;
-    box-shadow: 0 0 0 2px #16C8FF25 !important;
-}
-
-/* BUTTONS */
-
 .stButton button {
-    background: linear-gradient(100deg, #1769D2, #6549DF);
-    color: white !important;
-    border: 1px solid #3976C5;
-    border-radius: 11px;
-    min-height: 45px;
-    font-weight: 750;
-    transition: 0.2s;
+    background: linear-gradient(95deg, #1D6FE8, #6D4AFF); color: #FFF !important;
+    border: 1px solid #3B82F6; border-radius: 10px; font-weight: 700;
 }
-
-.stButton button:hover {
-    border-color: #16C8FF;
-    box-shadow: 0 0 18px #168BFF55;
-    transform: translateY(-2px);
-}
-
-/* CUSTOM TABLE */
-
-.activity-table {
-    width: 100%;
-    border-collapse: separate;
-    border-spacing: 0 7px;
-}
-
-.activity-table th {
-    background: #162744;
-    color: #9DB6D8;
-    font-size: 12px;
-    text-align: left;
-    padding: 14px 12px;
-    letter-spacing: 0.7px;
-    text-transform: uppercase;
-}
-
-.activity-table td {
-    background: #101C32;
-    color: #DCE8FA;
-    padding: 14px 12px;
-    font-size: 12px;
-    border-top: 1px solid #243B5E;
-    border-bottom: 1px solid #243B5E;
-}
-
-.activity-table tr:hover td {
-    background: #192C49;
-}
-
-.activity-table td:first-child {
-    border-left: 1px solid #243B5E;
-    border-radius: 9px 0 0 9px;
-}
-
-.activity-table td:last-child {
-    border-right: 1px solid #243B5E;
-    border-radius: 0 9px 9px 0;
-}
-
-.badge-allow {
-    color: #00E5A0;
-    background: #064435;
-    padding: 5px 10px;
-    border-radius: 20px;
-    font-weight: 800;
-}
-
-.badge-warn {
-    color: #FFBD55;
-    background: #49300E;
-    padding: 5px 10px;
-    border-radius: 20px;
-    font-weight: 800;
-}
-
-.badge-block {
-    color: #FF6482;
-    background: #4A1729;
-    padding: 5px 10px;
-    border-radius: 20px;
-    font-weight: 800;
-}
-
-/* FOOTER */
-
-footer {
-    visibility: hidden;
-}
-
-hr {
-    border-color: #263F65 !important;
-}
-
+footer { visibility: hidden; }
+hr { border-color: #1F3459 !important; }
 </style>
 """, unsafe_allow_html=True)
 
-
 # =====================================================
-# 4. HELPER FUNCTIONS
+# 3. DATA & BACKEND HELPERS (OPTIMIZED FOR ZERO LAG)
 # =====================================================
+@st.cache_data(ttl=30)
+def check_backend_online() -> bool:
+    try:
+        return requests.get(API_URL, timeout=0.25).ok
+    except requests.exceptions.RequestException:
+        return False
 
+@st.cache_data(ttl=3)
+def fetch_logs(backend_online: bool) -> pd.DataFrame:
+    if backend_online:
+        try:
+            resp = requests.get(f"{API_URL}/logs", timeout=2)
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict):
+                data = data.get("logs", data.get("data", []))
+            return pd.DataFrame(data)
+        except requests.exceptions.RequestException:
+            pass
+    return pd.DataFrame(get_local_logs(limit=250))
 
-def get_logs():
-    response = requests.get(LOGS_URL, timeout=10)
-    response.raise_for_status()
+def run_security_scan(prompt: str, user_id: str, role: str, backend_online: bool) -> dict:
+    session_id = st.session_state["session_id"]
+    if backend_online:
+        try:
+            resp = requests.post(
+                f"{API_URL}/scan",
+                json={"prompt": prompt, "user_id": user_id, "session_id": session_id, "role": role},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            return resp.json()
+        except requests.exceptions.RequestException:
+            pass
 
-    data = response.json()
+    # Lazy-load local gateway so startup stays instant
+    from services.llm_gateway import process_prompt
 
-    # Support both list and dictionary API responses
-    if isinstance(data, dict):
-        data = data.get("logs", data.get("data", []))
+    ctx_key = f"{user_id}:{session_id}:{role}"
+    if ctx_key not in st.session_state["local_contexts"]:
+        st.session_state["local_contexts"][ctx_key] = UserContext(
+            user_id=user_id, session_id=session_id, role=role
+        )
+    ctx = st.session_state["local_contexts"][ctx_key]
+    res = process_prompt(prompt=prompt, user_context=ctx)
+    res["context"] = ctx.get_context_summary()
+    return res
 
-    return pd.DataFrame(data)
-
-
-def metric_card(label, value, icon, accent, subtitle):
+def render_kpi_card(title: str, value: str, icon: str, accent: str, delta_text: str):
     st.markdown(f"""
-    <div class="metric-card" style="border-top:3px solid {accent}">
-        <span class="metric-icon">{icon}</span>
-        <div class="metric-label">{label}</div>
-        <div class="metric-value">{value}</div>
-        <div class="metric-sub">{subtitle}</div>
+    <div class="kpi-card" style="box-shadow: 0 10px 28px rgba(2,8,23,0.6), inset 0 1px 0 {accent}44;">
+        <div class="kpi-top">
+            <div class="kpi-icon-box" style="background:{accent}22; border:1px solid {accent}66; color:{accent};">
+                {icon}
+            </div>
+            <div>
+                <div class="kpi-title">{title}</div>
+                <div class="kpi-num">{value}</div>
+            </div>
+        </div>
+        <div class="kpi-bottom">
+            <span class="kpi-delta" style="color:{accent};">{delta_text}</span>
+            <svg width="88" height="22" viewBox="0 0 88 22" fill="none">
+                <path d="M2 16 Q16 6, 28 14 T54 11 T86 5" stroke="{accent}" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+            </svg>
+        </div>
     </div>
     """, unsafe_allow_html=True)
 
-
-def chart_layout(fig, height=320):
-    fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(
-            color="#DCE8FA",
-            family="Inter",
-            size=12
-        ),
-        margin=dict(l=15, r=15, t=35, b=15),
-        height=height,
-        hoverlabel=dict(
-            bgcolor="#142440",
-            bordercolor="#16C8FF",
-            font_color="white"
-        ),
-        xaxis=dict(
-            gridcolor="#263B5B",
-            zerolinecolor="#263B5B"
-        ),
-        yaxis=dict(
-            gridcolor="#263B5B",
-            zerolinecolor="#263B5B"
-        )
-    )
-    return fig
-
-
-def get_threat_counts(df):
+def extract_threat_counts(df: pd.DataFrame) -> dict:
     counts = {}
-
-    for reasons in df["reasons"].fillna(""):
-        for reason in reasons.split(", "):
-            if reason.startswith("Detected threat: "):
-                category = reason.replace(
-                    "Detected threat: ", ""
-                )
-                counts[category] = counts.get(category, 0) + 1
-
+    if "reasons" not in df.columns:
+        return counts
+    for raw in df["reasons"].dropna():
+        items = raw if isinstance(raw, list) else (
+            json.loads(raw) if str(raw).startswith("[") else str(raw).split(", ")
+        )
+        for item in items:
+            clean = str(item).replace("Detected threat: ", "").split(" detected")[0].split(" (")[0].strip()
+            if clean and "No threat signatures" not in clean:
+                counts[clean] = counts.get(clean, 0) + 1
     return counts
 
-
-def render_activity_table(df, limit=8):
-    if df.empty:
-        st.info("No recent security activity.")
-        return
-
-    display_columns = [
-        col for col in [
-            "timestamp",
-            "user_id",
-            "intent",
-            "risk_score",
-            "decision"
-        ] if col in df.columns
-    ]
-
-    recent = df[display_columns].head(limit).copy()
-
-    st.dataframe(
-        recent,
-        use_container_width=True,
-        hide_index=True,
-        height=320,
-        column_config={
-            "timestamp": "TIME",
-            "user_id": "USER",
-            "intent": "INTENT",
-            "risk_score": st.column_config.NumberColumn(
-                "RISK SCORE",
-                format="%d / 100"
-            ),
-            "decision": "DECISION"
-        }
-    )
-
 # =====================================================
-# 5. SIDEBAR NAVIGATION
+# 4. SIDEBAR
 # =====================================================
+backend_online = check_backend_online()
 
 with st.sidebar:
-
     st.markdown("""
-    <div style="text-align:center;padding:18px 0 15px">
-        <div style="font-size:55px">🛡️</div>
-        <div style="font-size:25px;font-weight:900;color:white">
-            PromptShield
-        </div>
-        <div style="font-size:11px;color:#91A5C4;letter-spacing:2px">
-            CYBER SECURITY CENTER
-        </div>
-        <div style="font-size:11px;color:#16C8FF;margin-top:8px">
-            SECURE AI. SAFER TOMORROW.
-        </div>
+    <div style="text-align:center;padding:12px 0 8px">
+        <div style="display:inline-flex;align-items:center;justify-content:center;width:58px;height:58px;
+                    border-radius:16px;background:linear-gradient(135deg,#1D6FE8,#0EA5E9);font-size:30px;
+                    box-shadow:0 0 24px rgba(29,111,232,0.5);">🛡️</div>
+        <div style="font-size:22px;font-weight:800;color:#FFF;margin-top:10px">PromptShield</div>
+        <div style="font-size:12px;color:#8FA6C9">AI Security Platform</div>
     </div>
     """, unsafe_allow_html=True)
-
     st.divider()
 
     page = st.radio(
         "NAVIGATION",
-        [
-            "Analytics Dashboard",
-            "Security Scanner",
-            "Security Logs",
-            "About Project"
-        ],
-        label_visibility="visible"
+        ["Analytics Dashboard", "Security Scanner", "Security Logs", "About Project"],
+        label_visibility="collapsed",
     )
-
     st.divider()
 
-    st.markdown("### SYSTEM STATUS")
-
-    st.markdown(
-        '<span class="status-pill">● FRONTEND READY</span>',
-        unsafe_allow_html=True
-    )
-
-    try:
-        health = requests.get(API_URL, timeout=3).ok
-    except requests.exceptions.RequestException:
-        health = False
-
-    if health:
-        st.markdown("🟢 Backend: Connected")
-    else:
-        st.markdown("🔴 Backend: Offline")
-
-    st.markdown("🔵 Database: SQLite")
-    st.markdown("⚙️ Version: 1.0")
-
+    st.markdown("<div style='font-size:12px;font-weight:700;color:#8FA6C9;margin-bottom:8px'>System Status</div>", unsafe_allow_html=True)
+    st.markdown("🟢 **Frontend:** Online")
+    st.markdown(f"{'🔵 **Backend:** FastAPI Connected' if backend_online else '🟡 **Backend:** Local Engine'}")
+    st.markdown("🟣 **Version:** v2.0.0")
     st.divider()
 
     st.markdown("""
-    <div class="panel" style="text-align:center">
-        <div style="font-size:36px">🧠</div>
-        <b>Intelligent Protection</b>
-        <div style="font-size:12px;color:#91A5C4;margin-top:6px">
-            Context-aware AI security
-        </div>
+    <div class="dash-panel" style="text-align:center;padding:16px;">
+        <div style="font-size:34px">🧠</div>
+        <div style="font-weight:700;color:#FFF;margin-top:6px">Secure AI.</div>
+        <div style="font-size:12px;color:#8FA6C9">Safer Tomorrow.</div>
     </div>
     """, unsafe_allow_html=True)
 
-
 # =====================================================
-# 6. MAIN HEADER
+# 5. PAGE 1: SECURITY ANALYTICS DASHBOARD
 # =====================================================
-
-st.markdown("""
-<div class="hero">
-    <div style="display:flex;justify-content:space-between;
-                align-items:center;flex-wrap:wrap;gap:15px">
-        <div>
-            <h1>🛡️ PromptShield Command Center</h1>
-            <p>Advanced AI Firewall • Threat Intelligence • Security Monitoring</p>
-        </div>
-        <div>
-            <span class="status-pill">● SYSTEM MONITORING</span>
-        </div>
-    </div>
-</div>
-""", unsafe_allow_html=True)
-
-
-# =====================================================
-# 7. ANALYTICS DASHBOARD
-# =====================================================
-
 if page == "Analytics Dashboard":
+    h_left, h_right = st.columns([3, 1.3])
+    with h_left:
+        st.markdown("<h1 style='margin:0;font-size:28px'>Security Analytics Dashboard</h1>", unsafe_allow_html=True)
+        st.markdown("<p style='margin:2px 0 14px;color:#8FA6C9;font-size:13.5px'>Real-time monitoring of prompt security and threat activity</p>", unsafe_allow_html=True)
+    with h_right:
+        now_str = datetime.now().strftime("%H:%M:%S")
+        r_col1, r_col2 = st.columns([2.4, 1])
+        with r_col1:
+            st.markdown(f'<div style="text-align:right;padding-top:6px"><span class="live-pill">● Live</span> &nbsp;<span style="font-size:12px;color:#8FA6C9">Last Updated: {now_str}</span></div>', unsafe_allow_html=True)
+        with r_col2:
+            if st.button("🔄", help="Refresh Dashboard"):
+                fetch_logs.clear()
+                check_backend_online.clear()
+                st.rerun()
 
-    st.markdown(
-        '<div class="section-heading">◈ Security Analytics Overview</div>',
-        unsafe_allow_html=True
-    )
+    df = fetch_logs(backend_online)
 
-    try:
-        df = get_logs()
+    if df.empty:
+        st.info("No security logs recorded yet. Open **Security Scanner** to scan your first prompt!")
+    else:
+        df["risk_score"] = pd.to_numeric(df["risk_score"], errors="coerce").fillna(0)
+        total = len(df)
+        allowed = int((df["decision"] == "ALLOW").sum())
+        warnings = int((df["decision"] == "WARN").sum())
+        high_risk = int((df["decision"] == "HIGH_RISK").sum())
+        blocked = int((df["decision"] == "BLOCK").sum())
 
-        if df.empty:
-            st.info("No security events yet. Scan prompts to generate analytics.")
+        # ROW 1: 4 GLOWING KPI CARDS
+        k1, k2, k3, k4 = st.columns(4, gap="medium")
+        with k1:
+            render_kpi_card("Total Requests", f"{total:,}", "🛡️", BLUE, "↑ Live Telemetry")
+        with k2:
+            allow_pct = round((allowed / total) * 100, 1) if total else 0
+            render_kpi_card("Allowed", f"{allowed:,}", "✅", GREEN, f"↑ {allow_pct}% Safe Traffic")
+        with k3:
+            warn_pct = round(((warnings + high_risk) / total) * 100, 1) if total else 0
+            render_kpi_card("Warnings & High Risk", f"{warnings + high_risk:,}", "⚠️", ORANGE, f"⚡ {warn_pct}% Elevated")
+        with k4:
+            block_pct = round((blocked / total) * 100, 1) if total else 0
+            render_kpi_card("Blocked", f"{blocked:,}", "🚫", RED, f"🛡️ {block_pct}% Neutralized")
 
-        else:
+        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
-            df["risk_score"] = pd.to_numeric(
-                df["risk_score"], errors="coerce"
-            ).fillna(0)
+        # ROW 2: CIRCULAR DONUT + THREAT CATEGORY BAR CHART
+        mid_left, mid_right = st.columns([1, 1.35], gap="medium")
 
-            total = len(df)
-            allowed = int((df["decision"] == "ALLOW").sum())
-            warnings = int((df["decision"] == "WARN").sum())
-            blocked = int((df["decision"] == "BLOCK").sum())
-
-            average = df["risk_score"].mean()
-
-            # TOP METRIC CARDS
-
-            a, b, c, d = st.columns(4, gap="medium")
-
-            with a:
-                metric_card(
-                    "TOTAL REQUESTS", f"{total:,}",
-                    "📡", CYAN, "Recorded security events"
-                )
-
-            with b:
-                metric_card(
-                    "ALLOWED", f"{allowed:,}",
-                    "🟢", GREEN, "Passed current security rules"
-                )
-
-            with c:
-                metric_card(
-                    "WARNINGS", f"{warnings:,}",
-                    "⚠️", ORANGE, "Require additional attention"
-                )
-
-            with d:
-                metric_card(
-                    "BLOCKED", f"{blocked:,}",
-                    "🚫", RED, "Blocked high-risk requests"
-                )
-
-            # DECISION DISTRIBUTION
-
-            st.markdown(
-                '<div class="section-heading">◈ Threat Intelligence</div>',
-                unsafe_allow_html=True
+        with mid_left:
+            st.markdown('<div class="dash-panel"><div class="panel-header"><span>🔵 Security Decision Distribution</span></div>', unsafe_allow_html=True)
+            dec_df = pd.DataFrame({
+                "Decision": ["ALLOW", "WARN", "HIGH_RISK", "BLOCK"],
+                "Count": [allowed, warnings, high_risk, blocked],
+            })
+            fig_donut = px.pie(
+                dec_df, names="Decision", values="Count", hole=0.68, color="Decision",
+                color_discrete_map={"ALLOW": GREEN, "WARN": ORANGE, "HIGH_RISK": PURPLE, "BLOCK": RED},
             )
-
-            left, right = st.columns([1, 1.5], gap="large")
-
-            with left:
-
-                st.markdown(
-                    '<div class="panel"><div class="panel-title">'
-                    '◉ Security Decision Distribution</div>',
-                    unsafe_allow_html=True
-                )
-
-                decision_df = pd.DataFrame({
-                    "Decision": ["ALLOW", "WARN", "BLOCK"],
-                    "Count": [allowed, warnings, blocked]
-                })
-
-                fig = px.pie(
-                    decision_df,
-                    names="Decision",
-                    values="Count",
-                    hole=0.70,
-                    color="Decision",
-                    color_discrete_map={
-                        "ALLOW": GREEN,
-                        "WARN": ORANGE,
-                        "BLOCK": RED
-                    }
-                )
-
-                fig.update_traces(
-                    textinfo="percent",
-                    textfont_size=14,
-                    marker=dict(
-                        line=dict(color="#101A30", width=4)
-                    )
-                )
-
-                fig.update_layout(
-                    showlegend=True,
-                    legend=dict(orientation="h", y=-0.12),
-                    annotations=[dict(
-                        text=f"<b>{total}</b><br>Total",
-                        x=0.5,
-                        y=0.5,
-                        font_size=21,
-                        showarrow=False,
-                        font_color="white"
-                    )]
-                )
-
-                st.plotly_chart(
-                    chart_layout(fig, 320),
-                    use_container_width=True
-                )
-
-                st.markdown('</div>', unsafe_allow_html=True)
-
-            # THREAT ANALYTICS
-
-            with right:
-
-                st.markdown(
-                    '<div class="panel"><div class="panel-title">'
-                    '◈ Threat Category Analytics</div>',
-                    unsafe_allow_html=True
-                )
-
-                threat_counts = get_threat_counts(df)
-
-                if threat_counts:
-
-                    threat_df = pd.DataFrame({
-                        "Threat": list(threat_counts.keys()),
-                        "Count": list(threat_counts.values())
-                    }).sort_values("Count", ascending=True)
-
-                    fig = px.bar(
-                        threat_df,
-                        x="Count",
-                        y="Threat",
-                        orientation="h",
-                        text="Count",
-                        color="Threat",
-                        color_discrete_sequence=[
-                            BLUE, PURPLE, ORANGE, GREEN, RED
-                        ]
-                    )
-
-                    fig.update_traces(
-                        textposition="outside",
-                        showlegend=False,
-                        marker_line_width=0
-                    )
-
-                    fig.update_layout(
-                        xaxis_title="Detected Events",
-                        yaxis_title=""
-                    )
-
-                    st.plotly_chart(
-                        chart_layout(fig, 320),
-                        use_container_width=True
-                    )
-
-                else:
-                    st.info("No matching threat categories found.")
-
-                st.markdown('</div>', unsafe_allow_html=True)
-
-            # RISK MONITORING
-
-            st.markdown(
-                '<div class="section-heading">◈ Risk Monitoring Terminal</div>',
-                unsafe_allow_html=True
+            fig_donut.update_traces(
+                textinfo="none",
+                marker=dict(line=dict(color="#0F1A30", width=3)),
+                hovertemplate="<b>%{label}</b><br>Count: %{value}<br>Share: %{percent}<extra></extra>",
             )
-
-            r1, r2 = st.columns([1.25, 1], gap="large")
-
-            low = int((df["risk_score"] < 40).sum())
-            medium = int(
-                ((df["risk_score"] >= 40) &
-                 (df["risk_score"] < 70)).sum()
+            fig_donut.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(color="#E2ECFC", family="Inter", size=13),
+                height=285, margin=dict(l=10, r=10, t=10, b=10),
+                legend=dict(orientation="v", yanchor="middle", y=0.5, xanchor="left", x=1.02),
+                annotations=[dict(
+                    text=f"<b style='font-size:24px'>{total:,}</b><br><span style='font-size:12px;color:#8FA6C9'>Total</span>",
+                    x=0.5, y=0.5, showarrow=False, font=dict(color="white"),
+                )],
             )
-            high = int((df["risk_score"] >= 70).sum())
+            st.plotly_chart(fig_donut, use_container_width=True)
+            st.markdown("</div>", unsafe_allow_html=True)
 
-            with r1:
-
-                st.markdown(
-                    '<div class="panel"><div class="panel-title">'
-                    '◈ Risk Score Distribution</div>',
-                    unsafe_allow_html=True
+        with mid_right:
+            st.markdown('<div class="dash-panel"><div class="panel-header"><span>🛡️ Threat Category Analytics</span></div>', unsafe_allow_html=True)
+            t_counts = extract_threat_counts(df)
+            if t_counts:
+                t_df = pd.DataFrame({"Category": list(t_counts.keys()), "Count": list(t_counts.values())}).sort_values("Count", ascending=False).head(6)
+                fig_threats = px.bar(
+                    t_df, x="Category", y="Count", text="Count", color="Category",
+                    color_discrete_sequence=[BLUE, PURPLE, CYAN, GREEN, ORANGE, RED],
                 )
-
-                risk_df = pd.DataFrame({
-                    "Risk Level": ["Low", "Medium", "High"],
-                    "Requests": [low, medium, high]
-                })
-
-                fig = px.bar(
-                    risk_df,
-                    x="Risk Level",
-                    y="Requests",
-                    color="Risk Level",
-                    text="Requests",
-                    color_discrete_map={
-                        "Low": GREEN,
-                        "Medium": ORANGE,
-                        "High": RED
-                    }
+                fig_threats.update_traces(textposition="outside", showlegend=False, marker_line_width=0, width=0.48)
+                fig_threats.update_layout(
+                    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                    font=dict(color="#DCE8FA", family="Inter", size=12),
+                    height=285, margin=dict(l=10, r=10, t=22, b=10),
+                    xaxis=dict(title="", gridcolor="rgba(0,0,0,0)"),
+                    yaxis=dict(title="", gridcolor="#1E3256", zerolinecolor="#1E3256"),
                 )
-
-                fig.update_traces(
-                    textposition="outside",
-                    marker_line_width=0
-                )
-
-                fig.update_layout(showlegend=False)
-
-                st.plotly_chart(
-                    chart_layout(fig, 290),
-                    use_container_width=True
-                )
-
-                st.markdown('</div>', unsafe_allow_html=True)
-
-            with r2:
-
-                st.markdown(
-                    '<div class="panel"><div class="panel-title">'
-                    '◉ Average Risk Score</div>',
-                    unsafe_allow_html=True
-                )
-
-                gauge = go.Figure(go.Indicator(
-                    mode="gauge+number",
-                    value=average,
-                    number={
-                        "suffix": "/100",
-                        "font": {"color": "white", "size": 34}
-                    },
-                    gauge={
-                        "axis": {
-                            "range": [0, 100],
-                            "tickcolor": "white"
-                        },
-                        "bar": {"color": CYAN},
-                        "bgcolor": "#172744",
-                        "steps": [
-                            {"range": [0, 40], "color": "#087B62"},
-                            {"range": [40, 70], "color": "#A66A16"},
-                            {"range": [70, 100], "color": "#9E2946"}
-                        ]
-                    }
-                ))
-
-                gauge.update_layout(
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    font={"color": "white"},
-                    height=290,
-                    margin=dict(t=35, b=15, l=20, r=20)
-                )
-
-                st.plotly_chart(
-                    gauge,
-                    use_container_width=True
-                )
-
-                st.markdown('</div>', unsafe_allow_html=True)
-
-            # STOCK-MARKET STYLE RISK CHART
-
-            st.markdown(
-                '<div class="section-heading">◈ Risk Activity Market View</div>',
-                unsafe_allow_html=True
-            )
-
-            st.markdown(
-                '<div class="panel"><div class="panel-title">'
-                '📈 Risk Score Candlestick Monitor</div>'
-                '<div style="font-size:12px;color:#91A5C4">'
-                'Risk score movement grouped by recorded minute'
-                '</div>',
-                unsafe_allow_html=True
-            )
-
-            time_df = df.copy()
-
-            time_df["timestamp_dt"] = pd.to_datetime(
-                time_df["timestamp"], errors="coerce"
-            )
-
-            time_df = time_df.dropna(subset=["timestamp_dt"])
-
-            if not time_df.empty:
-
-                time_df = time_df.sort_values("timestamp_dt")
-
-                ohlc = (
-                    time_df.groupby(
-                        pd.Grouper(key="timestamp_dt", freq="min")
-                    )["risk_score"]
-                    .agg(
-                        open="first",
-                        high="max",
-                        low="min",
-                        close="last"
-                    )
-                    .dropna()
-                    .reset_index()
-                )
-
-                if not ohlc.empty:
-
-                    fig = go.Figure()
-
-                    fig.add_trace(go.Candlestick(
-                        x=ohlc["timestamp_dt"],
-                        open=ohlc["open"],
-                        high=ohlc["high"],
-                        low=ohlc["low"],
-                        close=ohlc["close"],
-                        increasing_line_color=GREEN,
-                        decreasing_line_color=RED,
-                        increasing_fillcolor=GREEN,
-                        decreasing_fillcolor=RED,
-                        name="Risk Movement"
-                    ))
-
-                    fig.add_trace(go.Scatter(
-                        x=ohlc["timestamp_dt"],
-                        y=ohlc["close"].rolling(
-                            window=3, min_periods=1
-                        ).mean(),
-                        mode="lines",
-                        line=dict(
-                            color=CYAN,
-                            width=2.5
-                        ),
-                        name="Moving Average"
-                    ))
-
-                    fig.update_layout(
-                        xaxis_rangeslider_visible=False,
-                        yaxis=dict(
-                            title="Risk Score",
-                            range=[0, 105],
-                            gridcolor="#263B5B"
-                        ),
-                        xaxis=dict(
-                            title="Time",
-                            gridcolor="#263B5B"
-                        ),
-                        legend=dict(orientation="h", y=1.12)
-                    )
-
-                    st.plotly_chart(
-                        chart_layout(fig, 370),
-                        use_container_width=True
-                    )
-
-                else:
-                    st.info("Waiting for more risk records.")
-
+                st.plotly_chart(fig_threats, use_container_width=True)
             else:
-                st.info("No valid timestamps available for this chart.")
+                st.info("No adversarial threat categories triggered yet.")
+            st.markdown("</div>", unsafe_allow_html=True)
 
-            st.markdown('</div>', unsafe_allow_html=True)
+        # ROW 3: RISK SCORE DISTRIBUTION + AVERAGE RISK GAUGE + RECENT SECURITY ACTIVITY TABLE
+        b1, b2, b3 = st.columns([1, 1, 1.35], gap="medium")
 
-            # RECENT SECURITY ACTIVITY
+        with b1:
+            st.markdown('<div class="dash-panel"><div class="panel-header"><span>📊 Risk Score Distribution</span></div>', unsafe_allow_html=True)
+            c_low = int((df["risk_score"] < 25).sum())
+            c_mod = int(((df["risk_score"] >= 25) & (df["risk_score"] < 50)).sum())
+            c_high = int(((df["risk_score"] >= 50) & (df["risk_score"] < 75)).sum())
+            c_crit = int((df["risk_score"] >= 75).sum())
 
-            st.markdown(
-                '<div class="section-heading">◈ Recent Security Activity</div>',
-                unsafe_allow_html=True
+            dist_df = pd.DataFrame({
+                "Range": ["Low\n(0-24)", "Warn\n(25-49)", "High\n(50-74)", "Block\n(75-100)"],
+                "Pct": [round(x / total * 100, 1) if total else 0 for x in [c_low, c_mod, c_high, c_crit]],
+            })
+            fig_dist = px.bar(
+                dist_df, x="Range", y="Pct", text=dist_df["Pct"].apply(lambda v: f"{v:.0f}%"),
+                color="Range", color_discrete_map={"Low\n(0-24)": GREEN, "Warn\n(25-49)": ORANGE, "High\n(50-74)": PURPLE, "Block\n(75-100)": RED},
             )
-
-            render_activity_table(df, 10)
-
-            st.caption(
-                "Analytics are calculated from your actual SQLite records. "
-                "Charts are historical summaries, not live market data."
+            fig_dist.update_traces(textposition="outside", showlegend=False, width=0.5)
+            fig_dist.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(color="#DCE8FA", family="Inter", size=11),
+                height=265, margin=dict(l=5, r=5, t=22, b=5),
+                xaxis=dict(title="", gridcolor="rgba(0,0,0,0)"),
+                yaxis=dict(title="", range=[0, 115], showticklabels=False, gridcolor="#1E3256"),
             )
+            st.plotly_chart(fig_dist, use_container_width=True)
+            st.markdown("</div>", unsafe_allow_html=True)
 
-    except requests.exceptions.RequestException as error:
-        st.error("Cannot retrieve analytics from FastAPI.")
-        st.code(str(error))
+        with b2:
+            avg_score = round(float(df["risk_score"].mean()), 1)
+            status_label = "Within Normal Range" if avg_score < 45 else ("Elevated Risk Activity" if avg_score < 70 else "Critical Threat Level")
+            status_color = GREEN if avg_score < 45 else (ORANGE if avg_score < 70 else RED)
 
+            st.markdown('<div class="dash-panel"><div class="panel-header"><span>🧭 Average Risk Score</span></div>', unsafe_allow_html=True)
+            gauge = go.Figure(go.Indicator(
+                mode="gauge+number",
+                value=avg_score,
+                number={"suffix": " /100", "font": {"color": "white", "size": 28}},
+                gauge={
+                    "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "#64748B"},
+                    "bar": {"color": CYAN, "thickness": 0.25},
+                    "bgcolor": "#152544",
+                    "borderwidth": 0,
+                    "steps": [
+                        {"range": [0, 25], "color": "#00E096"},
+                        {"range": [25, 50], "color": "#FFAA2B"},
+                        {"range": [50, 75], "color": "#8B5CF6"},
+                        {"range": [75, 100], "color": "#FF4769"},
+                    ],
+                },
+            ))
+            gauge.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)", font={"color": "white", "family": "Inter"},
+                height=225, margin=dict(t=20, b=0, l=18, r=18),
+            )
+            st.plotly_chart(gauge, use_container_width=True)
+            st.markdown(f'<div style="text-align:center;margin-top:-6px"><span style="background:{status_color}22;color:{status_color};border:1px solid {status_color}55;padding:4px 12px;border-radius:14px;font-size:12px;font-weight:700">✔ {status_label}</span></div></div>', unsafe_allow_html=True)
+
+        with b3:
+            st.markdown('<div class="dash-panel"><div class="panel-header"><span>🕒 Recent Security Activity</span><span style="font-size:12px;color:#3B82F6">Latest 5</span></div>', unsafe_allow_html=True)
+            rows_html = ""
+            for _, row in df.head(5).iterrows():
+                ts_raw = str(row.get("timestamp", ""))
+                time_only = ts_raw.split("T")[-1][:8] if "T" in ts_raw else ts_raw[-8:]
+                uid = html.escape(str(row.get("user_id", "user")))
+                intent = html.escape(str(row.get("intent", "general")).replace("_", " ").title())
+                r_score = int(row.get("risk_score", 0))
+                dec = str(row.get("decision", "ALLOW")).upper()
+
+                pill_cls = {
+                    "ALLOW": "pill-allow",
+                    "WARN": "pill-warn",
+                    "HIGH_RISK": "pill-high",
+                    "BLOCK": "pill-block",
+                }.get(dec, "pill-allow")
+
+                rows_html += f"""
+                <tr>
+                    <td>{time_only}</td>
+                    <td>{uid}</td>
+                    <td>{intent}</td>
+                    <td><b>{r_score}%</b></td>
+                    <td><span class="{pill_cls}">{dec}</span></td>
+                </tr>
+                """
+
+            st.markdown(f"""
+            <table class="sec-table">
+                <thead>
+                    <tr><th>Time</th><th>User</th><th>Intent</th><th>Risk</th><th>Decision</th></tr>
+                </thead>
+                <tbody>{rows_html}</tbody>
+            </table>
+            </div>
+            """, unsafe_allow_html=True)
 
 # =====================================================
-# 8. SECURITY SCANNER
+# 6. PAGE 2: SECURITY SCANNER
 # =====================================================
-
 elif page == "Security Scanner":
-
-    st.markdown("## ◈ Security Scanner")
-    st.caption("Analyze prompt intent, threats and risk.")
+    st.markdown("<h1 style='margin:0;font-size:28px'>🛡️ Interactive Prompt Security Scanner</h1>", unsafe_allow_html=True)
+    st.caption("Test any free-form prompt across all 4 PromptShield v2.0 tiers (ALLOW, WARN, HIGH_RISK, BLOCK) & Output DLP.")
 
     c1, c2 = st.columns(2)
+    user_id = c1.text_input("User ID", "student_01")
+    role = c2.selectbox("RBAC User Role", ["guest", "student", "developer", "admin"], index=1)
 
-    with c1:
-        user_id = st.text_input("User ID", "student_01")
+    prompt = st.text_area("ENTER PROMPT", placeholder="Ask any question or test an adversarial prompt...", height=140)
 
-    with c2:
-        role = st.selectbox(
-            "User Role",
-            ["student", "user", "admin"]
-        )
-
-    prompt = st.text_area(
-        "ENTER PROMPT",
-        placeholder="Enter a prompt for security analysis...",
-        height=170
-    )
-
-    if st.button(
-        "🛡️ ANALYZE PROMPT",
-        type="primary",
-        use_container_width=True
-    ):
-
+    if st.button("🛡️ ANALYZE & EXECUTE", type="primary", use_container_width=True):
         if not prompt.strip():
             st.warning("Please enter a prompt.")
-
         else:
-            try:
-                with st.spinner("Analyzing security..."):
-
-                    response = requests.post(
-                        SCAN_URL,
-                        json={
-                            "prompt": prompt,
-                            "user_id": user_id,
-                            "role": role
-                        },
-                        timeout=20
-                    )
-
-                    response.raise_for_status()
-
-                    st.session_state["scan_result"] = response.json()
-
-            except requests.exceptions.RequestException as error:
-                st.error("FastAPI connection failed.")
-                st.code(str(error))
+            with st.spinner("Scanning prompt & evaluating context..."):
+                st.session_state["scan_result"] = run_security_scan(prompt, user_id, role, backend_online)
+                fetch_logs.clear()
 
     if "scan_result" in st.session_state:
-
-        result = st.session_state["scan_result"]
-
+        res = st.session_state["scan_result"]
         st.divider()
-        st.markdown("### Security Analysis Report")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Risk Rate", res.get("risk_rate", f"{res.get('risk_score', 0)}%"))
+        m2.metric("Prompt Type", str(res.get("prompt_type", "normal")).upper())
+        m3.metric("Decision", res.get("decision", "ALLOW"))
+        m4.metric("Latency", f"{res.get('latency_ms', 0)} ms")
 
-        a, b, c = st.columns(3)
-
-        a.metric("Risk Score", f"{result['risk_score']}/100")
-        b.metric("Decision", result["decision"])
-        c.metric("Detected Threats", len(result.get("threats", [])))
-
-        decision = result["decision"]
-
-        if decision == "ALLOW":
-            st.success("🟢 ALLOW — Passed current security rules.")
-        elif decision == "WARN":
-            st.warning("🟠 WARN — Additional attention required.")
+        dec = res.get("decision", "ALLOW")
+        if dec == "ALLOW":
+            st.success("🟢 ALLOW (Normal) — Safe prompt passed to LLM.")
+        elif dec == "WARN":
+            st.warning("🟠 WARN (General) — Allowed with heightened DLP monitoring.")
+        elif dec == "HIGH_RISK":
+            st.warning("🟣 HIGH_RISK — Elevated threat signals; defensive hardening enforced.")
         else:
-            st.error("🔴 BLOCK — High-risk prompt detected.")
+            st.error("🔴 BLOCK — Adversarial attack blocked before reaching LLM.")
 
         left, right = st.columns(2)
-
         with left:
-            st.markdown("### Threat Detection")
-
-            for threat in result.get("threats", []):
-                if isinstance(threat, dict):
-                    st.warning(threat.get("category", "Unknown"))
-                else:
-                    st.warning(str(threat))
-
-            if not result.get("threats"):
-                st.success("No matching threats detected.")
-
+            st.markdown("### 🤖 Gateway Response")
+            st.markdown(f'<div class="dash-panel">{html.escape(str(res.get("response", "")))}</div>', unsafe_allow_html=True)
+            if res.get("was_redacted"):
+                st.warning(f"🔐 Output DLP Redacted: {res.get('dlp_findings', [])}")
         with right:
-            st.markdown("### Risk Reasons")
-
-            for reason in result.get("reasons", []):
-                st.write("•", reason)
-
-            st.markdown("### Intent")
-            st.info(result.get("intent", "Unknown"))
-
-        st.markdown("### 🤖 Gateway Response")
-
-        safe_response = html.escape(
-            str(result.get("response", "No response"))
-        )
-
-        st.markdown(
-            f'<div class="panel">{safe_response}</div>',
-            unsafe_allow_html=True
-        )
-
-        st.markdown("### 🔐 Output Protection")
-
-        if result.get("redaction_detected"):
-            st.warning("Sensitive information detected and redacted.")
-        else:
-            st.success("No matching sensitive information detected.")
-
-        st.json(result.get("context", {}))
-
+            st.markdown("### 🔍 Threat & Context Telemetry")
+            st.info(f"**Intent:** `{res.get('intent', 'general_query')}` | **Trust Score:** `{res.get('trust_score', 75)}/100`")
+            for r in res.get("reasons", []):
+                st.write("•", r)
+            with st.expander("Session Context Summary"):
+                st.json(res.get("context", {}))
 
 # =====================================================
-# 9. SECURITY LOGS
+# 7. PAGE 3: SECURITY LOGS
 # =====================================================
-
-
-# =====================================================
-# 9. SECURITY LOGS
-# =====================================================
-
 elif page == "Security Logs":
+    st.markdown("<h1 style='margin:0;font-size:28px'>📋 Security Audit Logs</h1>", unsafe_allow_html=True)
+    if st.button("🔄 REFRESH LOGS", type="primary") or "logs_df" not in st.session_state:
+        fetch_logs.clear()
+        st.session_state["logs_df"] = fetch_logs(backend_online)
 
-    st.markdown("## ◈ Security Event Monitoring")
-    st.caption("Review and monitor recorded security events.")
-
-    if st.button("🔄 REFRESH SECURITY LOGS", type="primary"):
-
-        try:
-            df = get_logs()
-
-            if df.empty:
-                st.info("No security logs available yet.")
-
-            else:
-                st.success(f"{len(df)} security events loaded.")
-
-                # Search
-                search = st.text_input(
-                    "🔍 Search logs",
-                    placeholder="Search user, decision, intent..."
-                )
-
-                if search:
-                    mask = df.astype(str).apply(
-                        lambda column: column.str.contains(
-                            search, case=False, na=False
-                        )
-                    ).any(axis=1)
-
-                    df = df[mask]
-
-                # Display columns
-                columns = [
-                    col for col in [
-                        "id",
-                        "timestamp",
-                        "user_id",
-                        "intent",
-                        "risk_score",
-                        "decision",
-                        "reasons",
-                        "output_redacted"
-                    ] if col in df.columns
-                ]
-
-                st.markdown("### 📋 Security Logs Table")
-
-                st.dataframe(
-                    df[columns],
-                    use_container_width=True,
-                    hide_index=True,
-                    height=450,
-                    column_config={
-                        "id": "ID",
-                        "timestamp": "Timestamp",
-                        "user_id": "User",
-                        "intent": "Intent",
-                        "risk_score": st.column_config.NumberColumn(
-                            "Risk Score",
-                            format="%d / 100"
-                        ),
-                        "decision": "Decision",
-                        "reasons": "Threat Details",
-                        "output_redacted": st.column_config.CheckboxColumn(
-                            "Data Redacted"
-                        )
-                    }
-                )
-
-        except requests.exceptions.RequestException as error:
-            st.error("Unable to retrieve security logs.")
-            st.code(str(error))
-
+    df = st.session_state["logs_df"]
+    if df.empty:
+        st.info("No security logs available yet.")
+    else:
+        search = st.text_input("🔍 Search logs by user, role, decision, intent, or threat reason...")
+        filtered = df[df.astype(str).apply(lambda col: col.str.contains(search, case=False, na=False)).any(axis=1)] if search else df
+        cols = [c for c in ["id", "timestamp", "session_id", "user_id", "user_role", "intent", "risk_score", "decision", "reasons", "output_redacted", "latency_ms"] if c in filtered.columns]
+        st.dataframe(
+            filtered[cols], use_container_width=True, hide_index=True, height=470,
+            column_config={
+                "risk_score": st.column_config.NumberColumn("Risk Rate", format="%d%%"),
+                "output_redacted": st.column_config.CheckboxColumn("DLP Redacted"),
+                "latency_ms": st.column_config.NumberColumn("Latency (ms)", format="%.1f"),
+            },
+        )
 
 # =====================================================
-# 10. ABOUT PROJECT
+# 8. PAGE 4: ABOUT PROJECT
 # =====================================================
-
 elif page == "About Project":
-
-    st.markdown("## ◈ About PromptShield")
-
-    st.markdown("""
-    <div class="panel">
-        <h2>🛡️ Secure AI. Safer Tomorrow.</h2>
-        <p>
-        PromptShield is a defensive cybersecurity prototype
-        designed to protect Large Language Model applications
-        against suspicious prompts and sensitive information exposure.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
+    st.markdown("<h1 style='margin:0;font-size:28px'>ℹ️ About PromptShield v2.0</h1>", unsafe_allow_html=True)
     modules = [
-        ("01", "Firewall Scanner", "Detects suspicious prompt patterns."),
-        ("02", "Context Analyzer", "Evaluates intent and user history."),
-        ("03", "Risk Engine", "Calculates risk and security decisions."),
-        ("04", "Output Scanner", "Detects and redacts matching data."),
-        ("05", "LLM Gateway", "Provides simulated AI responses."),
-        ("06", "SQLite Database", "Stores security event records.")
+        ("01", "Context & RBAC Engine", "Tracks multi-turn Crescendo escalation, trust decay, and role boundaries."),
+        ("02", "Signature & Evasion Firewall", "Pre-compiled regex + Unicode/leetspeak normalization + delimiter spoofing defense."),
+        ("03", "4-Tier Semantic Risk Engine", "Base64 decoding + embeddings to classify ALLOW, WARN, HIGH_RISK, or BLOCK."),
+        ("04", "Output DLP Scanner", "Luhn-validated PII, API key/JWT entropy redaction, and system prompt leak guard."),
+        ("05", "Adaptive LLM Gateway", "Injects defensive system prompt hardening on elevated-risk turns."),
+        ("06", "SQLite WAL Audit Store", "Zero-leakage hashed/masked security telemetry with sub-millisecond indexing."),
     ]
-
-    for number, name, description in modules:
-
-        st.markdown(f"""
-        <div class="panel">
-            <span style="color:#16C8FF;font-weight:900">
-                {number}
-            </span>
-            &nbsp;&nbsp;
-            <b style="font-size:16px">{name}</b>
-            <p style="margin:7px 0 0;color:#91A5C4">
-                {description}
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("### Technology Stack")
-
-    st.write(
-        "Python  |  FastAPI  |  Streamlit  |  SQLite  |  "
-        "Pandas  |  Plotly"
-    )
-
+    c1, c2 = st.columns(2)
+    for idx, (num, title, desc) in enumerate(modules):
+        with (c1 if idx % 2 == 0 else c2):
+            st.markdown(f'<div class="dash-panel"><span style="color:#16C8FF;font-weight:900">{num}</span> &nbsp;<b>{title}</b><p style="margin:6px 0 0;color:#8FA6C9">{desc}</p></div>', unsafe_allow_html=True)
 
 # =====================================================
-# 11. FOOTER
+# 9. FOOTER
 # =====================================================
-
 st.divider()
-
 st.markdown("""
-<div style="text-align:center;padding:15px;color:#8298B8">
-    🛡️ <b style="color:#EAF2FF">PROMPTSHIELD</b>
-    &nbsp; | &nbsp; CONTEXT-AWARE LLM FIREWALL
-    <br><br>
-    <span style="color:#00D9A0">
-        ● SECURITY INTERFACE READY
-    </span>
-    <br>
-    <span style="font-size:11px">
-        Defensive Cybersecurity Prototype
-    </span>
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#8FA6C9;flex-wrap:wrap">
+    <div>🛡️ <b style="color:#F1F6FF">PromptShield</b> &nbsp;|&nbsp; Context-Aware LLM Firewall &nbsp;|&nbsp; Defensive Cybersecurity Prototype</div>
+    <div style="color:#00E096;font-weight:700">● All Systems Operational</div>
 </div>
 """, unsafe_allow_html=True)
