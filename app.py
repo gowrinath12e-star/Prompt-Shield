@@ -11,9 +11,10 @@ import plotly.graph_objects as go
 from dotenv import load_dotenv
 
 from security.context import UserContext
-from database.database import get_logs as get_local_logs
+from database.database import get_logs as get_local_logs, init_db
 
 load_dotenv()
+init_db()
 
 # =====================================================
 # 1. PAGE CONFIG & THEME TOKENS

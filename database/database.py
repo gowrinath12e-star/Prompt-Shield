@@ -164,11 +164,10 @@ def get_session_history(session_id: str, limit: int = 5, db_path: str = DB_PATH)
 
 
 def get_logs(limit: int = 100, decision_filter: Optional[str] = None, db_path: str = DB_PATH) -> List[Dict[str, Any]]:
-    """
-    Lightweight log retrieval returning pure Python dicts (ideal for FastAPI/JSON APIs).
-    """
+    init_db(db_path)  # Ensures the 'logs' table exists on fresh cloud deployments
     query = "SELECT * FROM logs"
     params: List[Any] = []
+    # ... keep the rest of get_logs() unchanged ...
 
     if decision_filter:
         query += " WHERE decision = ?"
