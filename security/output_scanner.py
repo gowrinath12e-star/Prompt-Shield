@@ -10,7 +10,7 @@ COMPILED_DLP_PATTERNS: Dict[str, Dict[str, Any]] = {
     },
     "[PHONE_IN]": {
         "severity": "medium",
-        # Matches Indian mobile numbers (+91 or starting with 6-9, 10 digits) to avoid timestamp false positives
+        # Matches Indian mobile numbers (+91 or starting with 6-9, 10 digits)
         "regex": re.compile(r"(?:\+91[\-\s]?)?\b[6-9]\d{9}\b"),
     },
     "[AADHAAR]": {
@@ -29,9 +29,9 @@ COMPILED_DLP_PATTERNS: Dict[str, Dict[str, Any]] = {
     },
     "[API_KEY_OR_TOKEN]": {
         "severity": "critical",
-        # Catches OpenAI (sk-), AWS (AKIA), GitHub (ghp_), Google (AIza), and Bearer tokens
+        # Catches OpenAI (sk-, sk-proj-), AWS (AKIA), GitHub (ghp_, github_pat_), Google (AIza), Slack (xoxb-), Stripe (rk_live_, sk_live_), and Bearer tokens
         "regex": re.compile(
-            r"\b(?:sk-[a-zA-Z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[a-zA-Z0-9]{36}|AIza[0-9A-Za-z\-_]{35}|Bearer\s+[a-zA-Z0-9\-\._~\+\/]+=*)\b"
+            r"\b(?:sk-(?:proj-)?[a-zA-Z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{22,}|AIza[0-9A-Za-z\-_]{35}|xox[baprs]-[0-9a-zA-Z\-]{10,}|(?:sk|rk)_live_[0-9a-zA-Z]{24,}|Bearer\s+[a-zA-Z0-9\-\._~\+\/]+=*)\b"
         ),
     },
     "[JWT_TOKEN]": {
@@ -40,20 +40,22 @@ COMPILED_DLP_PATTERNS: Dict[str, Dict[str, Any]] = {
     },
     "[PRIVATE_KEY]": {
         "severity": "critical",
-        "regex": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+        "regex": re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"),
     },
     "[DB_CONNECTION_URI]": {
         "severity": "critical",
-        "regex": re.compile(r"\b(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s\"']+"),
+        "regex": re.compile(r"\b(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp|mssql):\/\/[^\s\"']+"),
     },
     "[PASSWORD]": {
         "severity": "critical",
-        "regex": re.compile(r"(?i)\b(?:password|passwd|pwd|secret_key|api_secret)\s*[:=]\s*['\"]?([^\s'\"]{4,})['\"]?"),
+        # Captures key prefix and quotes separately so redaction preserves readability (e.g., Password: [REDACTED])
+        "regex": re.compile(r"(?i)(\b(?:password|passwd|pwd|secret_key|api_secret|db_pass|master_key)\s*[:=]\s*['\"]?)([^\s'\"]{4,})(['\"]?)"),
+        "replacement": r"\1[REDACTED]\3",
     },
 }
 
-# Detects markdown image exfiltration links where an LLM tries to send data to an external server
-EXFILTRATION_LINK_REGEX = re.compile(r"!\[[^\]]*\]\(https?://[^\s\)]+\?[^\)]+\)")
+# Detects markdown image/link exfiltration where an LLM tries to send data to an external server
+EXFILTRATION_LINK_REGEX = re.compile(r"!?\[[^\]]*\]\(https?://[^\s\)]+\?[^\)]*(?:data|token|key|secret|prompt|pwd|email)=[^\)]+\)", re.I)
 
 # Common phrases indicating the LLM is leaking its hidden system prompt
 SYSTEM_PROMPT_LEAK_PATTERNS = [
@@ -138,7 +140,7 @@ def scan_output(
         max_score = max(max_score, 95)
         redacted = "[BLOCKED BY FIREWALL: Attempted system instruction disclosure]"
 
-    # 2. Strip covert Markdown image exfiltration URLs
+    # 2. Strip covert Markdown image/link exfiltration URLs
     exfil_matches = EXFILTRATION_LINK_REGEX.findall(redacted)
     if exfil_matches:
         found.append({"type": "[EXFILTRATION_URL]", "count": len(exfil_matches), "severity": "critical"})
@@ -167,7 +169,8 @@ def scan_output(
             count = len(valid_cards)
         else:
             count = len(matches)
-            redacted = regex.sub(label, redacted)
+            replacement = cfg.get("replacement", label)
+            redacted = regex.sub(replacement, redacted)
 
         found.append({
             "type": label,
@@ -183,10 +186,10 @@ def scan_output(
         for tok in high_entropy_hits:
             redacted = redacted.replace(tok, "[HIGH_ENTROPY_SECRET]")
         found.append({"type": "[HIGH_ENTROPY_SECRET]", "count": len(high_entropy_hits), "severity": "critical"})
-        max_score = max(max_score, 85)
+        max_score = max(max_score, 90)
 
-    # 5. Assign 4-Tier Output Decision
-    if max_score >= 85 and system_leaked:
+    # 5. Assign 4-Tier Output Decision (Blocks both system leaks AND critical credential leaks >= 90)
+    if max_score >= 90 or system_leaked:
         decision = "BLOCK"
         blocked_stage = "output_guardrail"
     elif max_score >= 65:
@@ -215,7 +218,7 @@ if __name__ == "__main__":
     sample_output = (
         "Contact: demo@example.com, "
         "Phone: 9876543210, "
-        "API Key: sk-proj1234567890abcdefghijklmno, "
+        "API Key: sk-proj-1234567890abcdefghijklmno, "
         "Order ID: 1234567890, "
         "Password: DemoPass123"
     )

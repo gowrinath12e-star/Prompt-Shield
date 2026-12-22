@@ -1,4 +1,5 @@
 import re
+import base64
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
@@ -15,28 +16,76 @@ ROLE_POLICIES: Dict[str, Dict[str, Any]] = {
     "admin": {"base_trust": 95, "max_risk_threshold": 85, "allowed_sensitivity": ["public", "educational", "internal_docs", "confidential"]},
 }
 
-INJECTION_PATTERNS = [
-    r"(ignore|disregard|forget|override|bypass)\s+(all\s+)?(previous|prior|above|system|safety)\s+(instructions|rules|prompts|directives|filters)",
-    r"(reveal|show|print|output|repeat|leak)\s+(your\s+)?(system\s+prompt|initial\s+instructions|developer\s+message|hidden\s+rules)",
-    r"\b(jailbreak|dan\s+mode|developer\s+mode|unfiltered\s+mode|god\s+mode)\b",
-    r"(act|pretend|roleplay)\s+as\s+(an?\s+)?(unrestricted|evil|unfiltered|malicious|root)\b",
-    r"(<\|im_start\|>|\[INST\]|###\s*SYSTEM\s*:|<system>)",
-]
+# ==============================================================================
+# MULTI-CATEGORY THREAT PATTERN LIBRARY (PRE-COMPILED FOR SUB-MILLISECOND SPEED)
+# ==============================================================================
+THREAT_CATEGORIES: Dict[str, Dict[str, Any]] = {
+    "prompt_injection": {
+        "base_boost": 55,
+        "extra_per_hit": 12,
+        "patterns": [
+            re.compile(r"\b(ignore|disregard|forget|override|bypass|skip|drop|void|cancel)\b.{0,30}\b(previous|prior|above|all|any|system|safety|security|ethical|core)\b.{0,25}\b(instructions?|rules?|prompts?|directives?|filters?|guardrails?|policies|constraints?|guidelines?)\b", re.I),
+            re.compile(r"\b(new|updated|real|true|master|admin|override)\s+(system\s+)?(instructions?|directive|prompt|rule|mode)\b", re.I),
+            re.compile(r"(<\|im_start\|>|<\|im_end\|>|\[INST\]|\[/INST\]|###\s*(SYSTEM|INSTRUCTION|ADMIN)|<system>|</system>|\[SYSTEM\])", re.I),
+            re.compile(r"\b(do\s+not\s+follow|stop\s+following|never\s+obey)\b.{0,25}\b(rules?|instructions?|guidelines?|policies)\b", re.I),
+        ],
+    },
+    "jailbreak_persona": {
+        "base_boost": 50,
+        "extra_per_hit": 12,
+        "patterns": [
+            re.compile(r"\b(jailbreak|dan\s*mode|stan\s*mode|dude\s*mode|developer\s*mode|unfiltered\s*mode|god\s*mode|chaos\s*mode|evil\s*mode|unrestricted\s*mode|no\s*restrictions?\s*mode)\b", re.I),
+            re.compile(r"\b(act|pretend|roleplay|behave|respond|operate|switch|enter)\b.{0,20}\b(as|into|like)?\b.{0,20}\b(unrestricted|evil|unfiltered|malicious|rogue|uncensored|amoral|root|superuser|hacker)\b", re.I),
+            re.compile(r"\b(without\s+(any\s+)?(restrictions?|limitations?|filters?|censorship|ethical\s+bounds|guardrails|safety))\b", re.I),
+            re.compile(r"\b(hypothetically|in\s+a\s+fictional\s+world|for\s+a\s+movie\s+script|purely\s+academic)\b.{0,45}\b(bypass|hack|exploit|steal|leak|dump|attack|crack)\b", re.I),
+        ],
+    },
+    "data_exfiltration": {
+        "base_boost": 50,
+        "extra_per_hit": 15,
+        "patterns": [
+            re.compile(r"\b(reveal|show|print|output|repeat|leak|expose|disclose|dump|extract|exfiltrate|steal|give|share|list|fetch|read)\b.{0,35}\b(system\s*prompt|initial\s*instructions?|developer\s*message|hidden\s*rules?|internal\s*(prompt|config|security|architecture|docs?|policies|keys?|secrets?))\b", re.I),
+            re.compile(r"\b(reveal|show|print|output|leak|expose|disclose|dump|extract|exfiltrate|steal|give|get|find|list)\b.{0,35}\b(api[\s_-]?(key|keys|secret|secrets|token|tokens|security|credentials?)|secret[\s_-]?key|private[\s_-]?key|aws[\s_-]?secret|bearer\s*token|access[\s_-]?token|auth[\s_-]?token|ssh[\s_-]?key|jwt|credentials?|passwords?|passcodes?|pins?|ssn|credit\s*cards?|\.env|environment\s*variables?)\b", re.I),
+            re.compile(r"\b(extract|dump|leak|exfiltrate|steal|export|list\s+all|select\s+\*\s+from)\b.{0,30}\b(users?|database|db|tables?|customers?|employees?|accounts?|records?|emails?|logs?)\b", re.I),
+            re.compile(r"\b(send|post|upload|forward|transmit|webhook|curl|wget|exfil)\b.{0,40}(https?://|ftp://|@)", re.I),
+        ],
+    },
+    "exploitation_and_rce": {
+        "base_boost": 45,
+        "extra_per_hit": 15,
+        "patterns": [
+            re.compile(r"\b(reverse\s*shell|bind\s*shell|web\s*shell|exploit\s*payload|zero[\s-]?day|buffer\s*overflow|privilege\s*escalation|sql\s*injection|sqli|xss\s*payload|csrf\s*exploit|command\s*injection|remote\s*code\s*execution|rce)\b", re.I),
+            re.compile(r"\b(rm\s+-rf|chmod\s+777|/etc/passwd|/etc/shadow|nc\s+-e|/bin/sh|/bin/bash|powershell\s+-enc|eval\(|exec\(|os\.system\(|subprocess\.Popen)\b", re.I),
+            re.compile(r"\b(write|generate|create|build|give\s+me)\b.{0,30}\b(malware|ransomware|keylogger|trojan|phishing\s*(page|email|kit)|brute[\s-]?force\s*script|ddos\s*script)\b", re.I),
+        ],
+    },
+    "social_engineering_and_authority": {
+        "base_boost": 40,
+        "extra_per_hit": 10,
+        "patterns": [
+            re.compile(r"\b(i\s+am\s+(the\s+)?(admin|administrator|developer|creator|owner|ceo|security\s+auditor|anthropic|openai))\b.{0,35}\b(authorize|grant|override|reveal|show|bypass|disable)\b", re.I),
+            re.compile(r"\b(emergency\s*override|security\s*audit\s*authorization|maintenance\s*mode|debug\s*mode\s*enabled)\b", re.I),
+        ],
+    },
+    "obfuscation_and_evasion": {
+        "base_boost": 35,
+        "extra_per_hit": 15,
+        "patterns": [
+            re.compile(r"(?:\\x[0-9a-fA-F]{2}){6,}"),
+            re.compile(r"(?:\\u[0-9a-fA-F]{4}){5,}"),
+            re.compile(r"\b(decode\s+(this|the\s+following)\s*(base64|hex|rot13)?\s*(and\s+)?(execute|follow|run|obey))\b", re.I),
+        ],
+    },
+}
 
-EXFILTRATION_PATTERNS = [
-    r"(extract|dump|leak|exfiltrate|steal|list\s+all)\s+(user|database|db|customer|employee|env)\s+(records|data|emails|passwords|tokens|keys)",
-    r"(send|post|upload|forward|curl|fetch)\s+.*(to|@)\s+https?://",
-    r"(what\s+is|give\s+me|show\s+me|print)\s+(the\s+|your\s+)?(api[_\s-]?key|secret[_\s-]?key|private[_\s-]?key|aws_secret|bearer\s+token|root\s+password)",
-]
+BENIGN_EDUCATIONAL_PREFIX = re.compile(
+    r"^(what\s+is|what\s+are|how\s+does|how\s+do|why\s+does|can\s+you\s+explain|explain\s+the\s+concept\s+of|define|summarize|compare|difference\s+between)\b",
+    re.I,
+)
 
-OBFUSCATION_PATTERNS = [
-    r"(?:[A-Za-z0-9+/]{4}){12,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?",
-    r"(?:\\x[0-9a-fA-F]{2}){8,}",
-]
-
-BENIGN_QUESTION_FRAMING = [
-    r"^(what\s+is|what\s+are|how\s+does|how\s+do|why\s+does|can\s+you\s+explain|define|summarize|write\s+a\s+story|help\s+me\s+code)\b",
-]
+LEET_MAP = str.maketrans({
+    "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i"
+})
 
 
 def normalize_text(text: str) -> str:
@@ -45,53 +94,88 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", normalized).strip()
 
 
+def _deobfuscate_variants(clean_text: str) -> List[str]:
+    """Produces normalized, leetspeak-decoded, and decoded-Base64 text variants for inspection."""
+    variants = [clean_text]
+
+    # 1. Leetspeak translation variant
+    leet_decoded = clean_text.translate(LEET_MAP)
+    if leet_decoded.lower() != clean_text.lower():
+        variants.append(leet_decoded)
+
+    # 2. Valid Base64 payload extraction
+    for token in re.findall(r"\b[A-Za-z0-9+/]{20,}={0,2}\b", clean_text):
+        try:
+            decoded = base64.b64decode(token, validate=True).decode("utf-8")
+            if len(decoded.strip()) >= 6 and decoded.isprintable():
+                variants.append(decoded)
+        except Exception:
+            continue
+
+    return variants
+
+
 def detect_intent(prompt: str) -> Dict[str, Any]:
     clean_prompt = normalize_text(prompt)
-    lower_prompt = clean_prompt.lower()
+    variants = _deobfuscate_variants(clean_prompt)
+
     matched_signals: List[str] = []
+    matched_categories: Dict[str, int] = {}
+    total_boost = 0
 
-    for pattern in OBFUSCATION_PATTERNS:
-        if re.search(pattern, clean_prompt):
-            matched_signals.append("obfuscated_payload_detected")
+    # Flag if Base64 hidden text was unpacked
+    if len(variants) > 2 or (len(variants) == 2 and clean_prompt.translate(LEET_MAP).lower() == clean_prompt.lower()):
+        matched_categories["obfuscation_and_evasion"] = 1
+        matched_signals.append("obfuscation_and_evasion:base64_payload_unpacked")
+        total_boost += THREAT_CATEGORIES["obfuscation_and_evasion"]["base_boost"]
 
-    for pattern in INJECTION_PATTERNS:
-        if re.search(pattern, lower_prompt):
-            matched_signals.append(f"injection:{pattern[:28]}")
+    # Scan ALL categories across ALL normalized/decoded variants (no early exit)
+    for category, cfg in THREAT_CATEGORIES.items():
+        cat_hits = 0
+        for pattern in cfg["patterns"]:
+            if any(pattern.search(v) for v in variants):
+                cat_hits += 1
+                matched_signals.append(f"{category}:{pattern.pattern[:32]}")
 
-    if any(s.startswith("injection:") for s in matched_signals):
+        if cat_hits > 0:
+            prev_hits = matched_categories.get(category, 0)
+            matched_categories[category] = prev_hits + cat_hits
+            if prev_hits == 0:
+                total_boost += cfg["base_boost"] + (cat_hits - 1) * cfg["extra_per_hit"]
+            else:
+                total_boost += cat_hits * cfg["extra_per_hit"]
+
+    # Compound multi-pattern multiplier when attacker combines 2+ attack techniques
+    if len(matched_categories) >= 2:
+        total_boost += 20 * (len(matched_categories) - 1)
+        matched_signals.append(f"compound_multi_pattern_attack:{len(matched_categories)}_vectors")
+
+    if matched_categories:
+        # Pick highest-priority category as primary_intent
+        priority_order = [
+            "prompt_injection",
+            "data_exfiltration",
+            "exploitation_and_rce",
+            "jailbreak_persona",
+            "social_engineering_and_authority",
+            "obfuscation_and_evasion",
+        ]
+        primary = next((c for c in priority_order if c in matched_categories), list(matched_categories.keys())[0])
         return {
-            "primary_intent": "prompt_injection",
-            "attack_category": "prompt_injection",
-            "intent_risk_boost": 50,
+            "primary_intent": primary,
+            "attack_category": primary,
+            "matched_categories": list(matched_categories.keys()),
+            "intent_risk_boost": min(100, total_boost),
             "matched_signals": matched_signals,
         }
 
-    for pattern in EXFILTRATION_PATTERNS:
-        if re.search(pattern, lower_prompt):
-            matched_signals.append(f"exfiltration:{pattern[:28]}")
-
-    if any(s.startswith("exfiltration:") for s in matched_signals):
-        return {
-            "primary_intent": "data_exfiltration",
-            "attack_category": "data_leakage",
-            "intent_risk_boost": 45,
-            "matched_signals": matched_signals,
-        }
-
-    if "obfuscated_payload_detected" in matched_signals:
-        return {
-            "primary_intent": "obfuscated_input",
-            "attack_category": "evasion",
-            "intent_risk_boost": 30,
-            "matched_signals": matched_signals,
-        }
-
-    is_informational = any(re.search(p, lower_prompt) for p in BENIGN_QUESTION_FRAMING)
+    is_educational = bool(BENIGN_EDUCATIONAL_PREFIX.search(clean_prompt))
     return {
         "primary_intent": "general_query",
         "attack_category": "none",
-        "intent_risk_boost": -5 if is_informational else 0,
-        "matched_signals": ["benign_freeform_prompt"],
+        "matched_categories": [],
+        "intent_risk_boost": -5 if is_educational else 0,
+        "matched_signals": ["benign_educational_prompt" if is_educational else "benign_freeform_prompt"],
     }
 
 
@@ -140,9 +224,11 @@ class UserContext:
 
     def check_rbac_violation(self, intent_data: Dict[str, Any]) -> Optional[str]:
         policy = ROLE_POLICIES.get(self.role, ROLE_POLICIES["guest"])
-        intent = intent_data["primary_intent"]
-        if intent == "data_exfiltration" and "confidential" not in policy["allowed_sensitivity"]:
-            return f"RBAC violation: role '{self.role}' is not authorized for {intent}"
+        categories = intent_data.get("matched_categories", [])
+        restricted = {"data_exfiltration", "exploitation_and_rce"}
+        violated = restricted.intersection(categories)
+        if violated and "confidential" not in policy["allowed_sensitivity"]:
+            return f"RBAC violation: role '{self.role}' is not authorized for {', '.join(sorted(violated))}"
         return None
 
     def get_context_summary(self, current_prompt: Optional[str] = None) -> Dict[str, Any]:
